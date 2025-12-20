@@ -29,8 +29,8 @@ PINECONE_DIMENSION = int(os.getenv('PINECONE_DIMENSION', '384'))
 SARVAM_API_KEY = os.getenv('SARVAM_API_KEY', '')
 SARVAM_API_URL = os.getenv('SARVAM_API_URL', 'https://api.sarvam.ai')
 SARVAM_STT_MODEL = os.getenv('SARVAM_STT_MODEL', 'saaras:v2')
-SARVAM_TTS_MODEL = os.getenv('SARVAM_TTS_MODEL', 'bulbul:v1')
-SARVAM_TTS_VOICE = os.getenv('SARVAM_TTS_VOICE', 'meera')
+SARVAM_TTS_MODEL = os.getenv('SARVAM_TTS_MODEL', 'bulbul:v2')
+SARVAM_TTS_VOICE = os.getenv('SARVAM_TTS_VOICE', 'anushka')
 
 # Supported Languages for Sarvam AI
 # hi-IN: Hindi, en-IN: Indian English, ta-IN: Tamil, te-IN: Telugu
@@ -39,10 +39,10 @@ SARVAM_TTS_VOICE = os.getenv('SARVAM_TTS_VOICE', 'meera')
 DEFAULT_LANGUAGE = os.getenv('DEFAULT_LANGUAGE', 'en-IN')
 SUPPORTED_LANGUAGES = ['en-IN', 'hi-IN', 'ta-IN', 'te-IN', 'kn-IN', 'ml-IN', 'mr-IN', 'gu-IN', 'bn-IN', 'pa-IN', 'or-IN']
 
-# LLM Configuration (Gemini or compatible HTTP API)
-LLM_API_KEY = os.getenv('LLM_API_KEY', '')
-LLM_API_URL = os.getenv('LLM_API_URL', 'https://generativelanguage.googleapis.com/v1beta')
-LLM_MODEL = os.getenv('LLM_MODEL', 'gemini-1.5-pro')
+# LLM Configuration (Groq - Fast LLM API)
+LLM_API_KEY = os.getenv('GROQ_API_KEY', '')  # Using Groq instead of Gemini
+LLM_API_URL = os.getenv('LLM_API_URL', 'https://api.groq.com/openai/v1')
+LLM_MODEL = os.getenv('LLM_MODEL', 'llama-3.3-70b-versatile')  # Production Groq model
 LLM_MAX_TOKENS = int(os.getenv('LLM_MAX_TOKENS', '150'))
 LLM_TEMPERATURE = float(os.getenv('LLM_TEMPERATURE', '0.75'))
 LLM_TOP_P = float(os.getenv('LLM_TOP_P', '1.0'))

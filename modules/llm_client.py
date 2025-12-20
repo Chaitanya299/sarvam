@@ -228,6 +228,9 @@ class LLMClient:
             
         except requests.exceptions.RequestException as e:
             print(f"❌ Error calling OpenAI-compatible API: {e}")
+            if hasattr(e, 'response') and e.response is not None:
+                print(f"   Status: {e.response.status_code}")
+                print(f"   Response: {e.response.text[:500]}")
             return None
     
     def _call_sarvam_api(self, messages: List[Dict[str, str]], language: str = "en-IN") -> Optional[str]:

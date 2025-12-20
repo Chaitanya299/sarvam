@@ -244,12 +244,12 @@ class SarvamTTSClient:
                 "text": text,  # Single text string
                 "target_language_code": language,
                 "speaker": self.voice,
-                "pitch": 0,
-                "pace": 1.0,
-                "loudness": 1.5,
+                "pitch": 0,  # Pitch supported in bulbul:v2
+                "pace": 1.0,  # Speed of speech (0.5-2.0)
+                "loudness": 1.0,  # Keep at default for stability
                 "speech_sample_rate": 22050,  # Higher quality for Twilio playback
-                "enable_preprocessing": True,
-                "model": self.model
+                "enable_preprocessing": True,  # Handle numbers and dates
+                "model": self.model  # Should be 'bulbul:v2'
             }
             
             api_endpoint = f"{self.api_url}/text-to-speech"
