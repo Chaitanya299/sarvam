@@ -28,9 +28,15 @@ PINECONE_DIMENSION = int(os.getenv('PINECONE_DIMENSION', '384'))
 # Sarvam AI Configuration (Multilingual)
 SARVAM_API_KEY = os.getenv('SARVAM_API_KEY', '')
 SARVAM_API_URL = os.getenv('SARVAM_API_URL', 'https://api.sarvam.ai')
-SARVAM_STT_MODEL = os.getenv('SARVAM_STT_MODEL', 'saaras:v2')
+
+# REST API endpoints
+SARVAM_STT_MODEL = os.getenv('SARVAM_STT_MODEL', 'saarika:v2.5')  # Latest model
 SARVAM_TTS_MODEL = os.getenv('SARVAM_TTS_MODEL', 'bulbul:v2')
 SARVAM_TTS_VOICE = os.getenv('SARVAM_TTS_VOICE', 'anushka')
+
+# WebSocket endpoints for real-time streaming
+SARVAM_STT_WS_URL = os.getenv('SARVAM_STT_WS_URL', 'wss://api.sarvam.ai/speech-to-text/ws')
+SARVAM_TTS_WS_URL = os.getenv('SARVAM_TTS_WS_URL', 'wss://api.sarvam.ai/text-to-speech/ws')
 
 # Supported Languages for Sarvam AI
 # hi-IN: Hindi, en-IN: Indian English, ta-IN: Tamil, te-IN: Telugu
@@ -39,12 +45,12 @@ SARVAM_TTS_VOICE = os.getenv('SARVAM_TTS_VOICE', 'anushka')
 DEFAULT_LANGUAGE = os.getenv('DEFAULT_LANGUAGE', 'en-IN')
 SUPPORTED_LANGUAGES = ['en-IN', 'hi-IN', 'ta-IN', 'te-IN', 'kn-IN', 'ml-IN', 'mr-IN', 'gu-IN', 'bn-IN', 'pa-IN', 'or-IN']
 
-# LLM Configuration (Groq - Fast LLM API)
-LLM_API_KEY = os.getenv('GROQ_API_KEY', '')  # Using Groq instead of Gemini
-LLM_API_URL = os.getenv('LLM_API_URL', 'https://api.groq.com/openai/v1')
-LLM_MODEL = os.getenv('LLM_MODEL', 'llama-3.3-70b-versatile')  # Production Groq model
+# LLM Configuration (Sarvam AI - sarvam-m model for Indian languages)
+LLM_API_KEY = os.getenv('SARVAM_API_KEY', '')  # Using Sarvam LLM (same key as STT/TTS)
+LLM_API_URL = os.getenv('LLM_API_URL', 'https://api.sarvam.ai/v1')
+LLM_MODEL = os.getenv('LLM_MODEL', 'sarvam-m')  # Sarvam's multilingual model
 LLM_MAX_TOKENS = int(os.getenv('LLM_MAX_TOKENS', '150'))
-LLM_TEMPERATURE = float(os.getenv('LLM_TEMPERATURE', '0.75'))
+LLM_TEMPERATURE = float(os.getenv('LLM_TEMPERATURE', '0.2'))  # Sarvam recommends 0.2
 LLM_TOP_P = float(os.getenv('LLM_TOP_P', '1.0'))
 
 # Embedding Model Configuration

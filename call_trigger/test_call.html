@@ -249,7 +249,7 @@
             try {
                 showStatus('loading', '⏳ Initiating call to ' + phoneNumber + '...');
 
-                const response = await fetch(`http://localhost:5000/make_call?phone_number=${encodeURIComponent(phoneNumber)}`, {
+                const response = await fetch(`http://localhost:7000/make_call?phone_number=${encodeURIComponent(phoneNumber)}`, {
                     method: 'POST'
                 });
 
