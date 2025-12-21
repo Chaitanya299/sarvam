@@ -49,9 +49,9 @@ SUPPORTED_LANGUAGES = ['en-IN', 'hi-IN', 'ta-IN', 'te-IN', 'kn-IN', 'ml-IN', 'mr
 LLM_API_KEY = os.getenv('SARVAM_API_KEY', '')  # Using Sarvam LLM (same key as STT/TTS)
 LLM_API_URL = os.getenv('LLM_API_URL', 'https://api.sarvam.ai/v1')
 LLM_MODEL = os.getenv('LLM_MODEL', 'sarvam-m')  # Sarvam's multilingual model
-LLM_MAX_TOKENS = int(os.getenv('LLM_MAX_TOKENS', '150'))
-LLM_TEMPERATURE = float(os.getenv('LLM_TEMPERATURE', '0.2'))  # Sarvam recommends 0.2
-LLM_TOP_P = float(os.getenv('LLM_TOP_P', '1.0'))
+LLM_MAX_TOKENS = int(os.getenv('LLM_MAX_TOKENS', '300'))  # Increased for better responses
+LLM_TEMPERATURE = float(os.getenv('LLM_TEMPERATURE', '0.3'))  # Slightly higher for natural responses
+LLM_TOP_P = float(os.getenv('LLM_TOP_P', '0.95'))
 
 # Embedding Model Configuration
 EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'sentence-transformers/all-MiniLM-L6-v2')

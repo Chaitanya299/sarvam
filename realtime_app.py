@@ -171,7 +171,7 @@ async def media_stream_websocket(websocket: WebSocket):
     session = {
         "id": session_id,
         "audio_buffer": AudioBuffer(target_duration_ms=100),
-        "silence_detector": SilenceDetector(threshold=500, silence_duration_ms=700),
+        "silence_detector": SilenceDetector(threshold=400, silence_duration_ms=1200),
         "accumulated_audio": b"",
         "language": "en-IN",
         "conversation": [],
@@ -243,7 +243,7 @@ async def media_stream_websocket(websocket: WebSocket):
                         
                         # Check for end of speech
                         if session["silence_detector"].process(pcm_chunk):
-                            if len(session["accumulated_audio"]) > 1600:  # Min audio
+                            if len(session["accumulated_audio"]) > 8000:  # Min ~250ms of speech
                                 # User stopped speaking - process
                                 session["turn_count"] += 1
                                 print(f"\n🎤 Speech ended (turn {session['turn_count']}), processing...")
@@ -342,7 +342,29 @@ async def process_speech(
             'en-IN': 'English', 'hi-IN': 'Hindi',
             'ta-IN': 'Tamil', 'te-IN': 'Telugu'
         }
+        
+        # Detect if user is speaking Tamil/Hindi in romanized form
+        # Common Tamil romanized words
+        tamil_romanized = ['enakku', 'vandittu', 'appointment', 'book', 'panna', 'venum', 
+                          'naan', 'enna', 'epdi', 'sollunga', 'doctor', 'aapu', 'irukku']
+        hindi_romanized = ['mujhe', 'chahiye', 'karna', 'hai', 'aap', 'kya', 'mera', 'naam']
+        
+        transcript_lower = transcript.lower()
+        tamil_matches = sum(1 for word in tamil_romanized if word in transcript_lower)
+        hindi_matches = sum(1 for word in hindi_romanized if word in transcript_lower)
+        
+        # If romanized Tamil/Hindi detected, update language
+        if tamil_matches >= 2:
+            session["language"] = "ta-IN"
+            print(f"🔍 Detected romanized Tamil ({tamil_matches} matches)")
+        elif hindi_matches >= 2:
+            session["language"] = "hi-IN"
+            print(f"🔍 Detected romanized Hindi ({hindi_matches} matches)")
+        
         lang_name = lang_names.get(session["language"], "English")
+        
+        # Debug: Show conversation history length
+        print(f"📜 Conversation history: {len(session['conversation'])} messages")
         
         response = get_chatbot_response(
             query=transcript,

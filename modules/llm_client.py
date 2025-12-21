@@ -280,13 +280,11 @@ class LLMClient:
                 "messages": messages,
                 "max_tokens": self.max_tokens,
                 "temperature": self.temperature,
-                "top_p": self.top_p,
-                "sarvam_config": {
-                    "preferred_language": language  # CRITICAL: Tell Sarvam to respond in this language
-                }
+                "top_p": self.top_p
             }
             
             print(f"🧠 Calling Sarvam-M LLM: {endpoint}")
+            print(f"📝 Messages count: {len(messages)} (system + {len(messages)-1} conversation)")
             
             # ⏱️ TIMING: Sarvam LLM API call
             llm_api_start = time.perf_counter()
