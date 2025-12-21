@@ -5,9 +5,25 @@ Handles conversation management with RAG (Retrieval Augmented Generation) using 
 """
 import json
 import requests
+import time
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 import config
+
+# Global timing metrics storage for LLM operations
+_llm_timing_metrics = {
+    'llm_api_time': 0.0,
+    'llm_total_time': 0.0,
+}
+
+def get_llm_timing_metrics() -> Dict[str, float]:
+    """Get the current timing metrics for LLM operations."""
+    return _llm_timing_metrics.copy()
+
+def reset_llm_timing_metrics():
+    """Reset timing metrics for a new conversation turn."""
+    global _llm_timing_metrics
+    _llm_timing_metrics = {'llm_api_time': 0.0, 'llm_total_time': 0.0}
 
 
 class LLMClient:
@@ -151,12 +167,17 @@ class LLMClient:
                     "parts": [{"text": system_instruction}]
                 }
             
+            # ⏱️ TIMING: Gemini API call
+            llm_api_start = time.perf_counter()
             response = requests.post(
                 endpoint,
                 json=payload,
                 headers=headers,
                 timeout=30
             )
+            llm_api_time = time.perf_counter() - llm_api_start
+            _llm_timing_metrics['llm_api_time'] = llm_api_time
+            print(f"⏱️ Gemini API call: {llm_api_time:.3f}s")
             
             # Handle rate limit specifically
             if response.status_code == 429:
@@ -267,12 +288,17 @@ class LLMClient:
             
             print(f"🧠 Calling Sarvam-M LLM: {endpoint}")
             
+            # ⏱️ TIMING: Sarvam LLM API call
+            llm_api_start = time.perf_counter()
             response = requests.post(
                 endpoint,
                 json=payload,
                 headers=headers,
                 timeout=30
             )
+            llm_api_time = time.perf_counter() - llm_api_start
+            _llm_timing_metrics['llm_api_time'] = llm_api_time
+            print(f"⏱️ Sarvam LLM API call: {llm_api_time:.3f}s")
             
             if response.status_code != 200:
                 print(f"❌ Sarvam LLM error: {response.status_code} - {response.text[:200]}")
@@ -416,8 +442,10 @@ def get_chatbot_response(
         
         print(f"🎯 System prompt language: {user_language_name} ({user_language})")
         
+        # ⏱️ TIMING: Total LLM processing (including retries)
+        llm_total_start = time.perf_counter()
+        
         # Try to get response with retry
-        import time
         for attempt in range(3):  # Retry up to 3 times
             response = llm_client.generate_reply(
                 user_message=query,
@@ -427,6 +455,9 @@ def get_chatbot_response(
             )
             
             if response:
+                llm_total_time = time.perf_counter() - llm_total_start
+                _llm_timing_metrics['llm_total_time'] = llm_total_time
+                print(f"⏱️ LLM total time (incl. retries): {llm_total_time:.3f}s")
                 return response
             
             if attempt < 2:  # Don't sleep on last attempt
@@ -434,6 +465,8 @@ def get_chatbot_response(
                 print(f"⏳ LLM retry attempt {attempt + 2}/3 after {wait_time}s...")
                 time.sleep(wait_time)
         
+        llm_total_time = time.perf_counter() - llm_total_start
+        _llm_timing_metrics['llm_total_time'] = llm_total_time
         return default_error
         
     except Exception as e:

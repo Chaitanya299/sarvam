@@ -29,6 +29,7 @@ import wave
 
 # Import configuration
 import config
+import time
 
 # Import modules
 from modules.twilio_api import initiate_call
@@ -457,6 +458,9 @@ async def process_recording(request: Request):
     print("📥 /process_recording called")
     response = VoiceResponse()
     
+    # ⏱️ TIMING: Start compute timer
+    compute_start = time.perf_counter()
+    
     try:
         form_data = await request.form()
         recording_url = form_data.get('RecordingUrl', '')
@@ -481,7 +485,6 @@ async def process_recording(request: Request):
         # Download the recording from Twilio with retry
         # Recordings take a few seconds to become available
         import requests as req
-        import time
         
         auth = (config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN)
         audio_data = None
@@ -510,8 +513,10 @@ async def process_recording(request: Request):
             )
             return Response(content=str(response), media_type="application/xml")
         
-        # Transcribe with Sarvam STT
+        # ⏱️ STT
+        stt_start = time.perf_counter()
         stt_result = sarvam_stt.transcribe_audio(audio_data, language="auto", audio_format="wav")
+        stt_time = time.perf_counter() - stt_start
         transcript = stt_result.get("transcript", "").strip()
         detected_lang = stt_result.get("language", "hi-IN")
         
@@ -733,7 +738,8 @@ async def process_recording(request: Request):
             active_calls[call_sid]['awaiting_language'] = False
             active_calls[call_sid]['language_locked'] = True
         
-        # Get LLM response - pass user language for error messages and prompt
+        # ⏱️ LLM
+        llm_start = time.perf_counter()
         chat_response = get_chatbot_response(
             query=transcript,
             user_phone=user_phone,
@@ -741,6 +747,7 @@ async def process_recording(request: Request):
             user_language=session_lang,
             user_language_name=user_language_name
         )
+        llm_time = time.perf_counter() - llm_start
         
         print(f"🤖 Assistant: {chat_response}")
         
@@ -897,9 +904,19 @@ async def process_recording(request: Request):
         print(f"   - has_final_goodbye={has_final_goodbye}")
         print(f"   - is_conversation_complete={is_conversation_complete}")
         
-        # TTS in session language
+        # ⏱️ TTS
+        tts_start = time.perf_counter()
         tts_lang = session_lang if session_lang != 'od-IN' else detect_language_from_text(chat_response)
         audio_url = generate_tts_audio(chat_response, tts_lang)
+        tts_time = time.perf_counter() - tts_start
+        
+        # ⏱️ COMPUTE TIMING BREAKDOWN
+        compute_time = time.perf_counter() - compute_start
+        print("\n⏱ COMPUTE TIMING BREAKDOWN")
+        print(f"⏱ STT time:   {stt_time:.2f}s")
+        print(f"⏱ LLM time:   {llm_time:.2f}s")
+        print(f"⏱ TTS time:   {tts_time:.2f}s")
+        print(f"⏱ TOTAL (compute only): {compute_time:.2f}s\n")
         
         if audio_url:
             response.play(audio_url)

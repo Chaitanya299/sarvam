@@ -453,3 +453,150 @@ def update_chat_history(user_id, update_data):
         {"user_id": user_id},
         {"$set": update_data}
     )
+
+
+# ==================== Performance Timing Operations ====================
+
+# Create timing metrics collection
+timing_metrics_collection = db.timing_metrics if MONGODB_AVAILABLE else None
+
+def save_timing_metrics(
+    call_sid: str,
+    session_id: Optional[str],
+    turn_number: int,
+    metrics: Dict[str, float]
+) -> bool:
+    """
+    Save performance timing metrics for a conversation turn.
+    
+    Args:
+        call_sid: Twilio call SID
+        session_id: MongoDB session ID
+        turn_number: Turn number in the conversation
+        metrics: Dictionary containing timing measurements:
+            - download_time: Audio download time in seconds
+            - stt_time: Total STT processing time
+            - stt_api_time: STT API call time
+            - llm_time: Total LLM processing time
+            - llm_api_time: LLM API call time
+            - tts_time: Total TTS processing time
+            - tts_api_time: TTS API call time
+            - total_compute_time: Total turn processing time
+    
+    Returns:
+        True if saved successfully, False otherwise
+    """
+    if not MONGODB_AVAILABLE:
+        print("⚠️ MongoDB not available - timing metrics not saved")
+        return False
+    
+    try:
+        timing_data = {
+            "call_sid": call_sid,
+            "session_id": session_id,
+            "turn_number": turn_number,
+            "timestamp": datetime.utcnow(),
+            "metrics": {
+                "download_time_ms": metrics.get('download_time', 0) * 1000,
+                "stt_time_ms": metrics.get('stt_time', 0) * 1000,
+                "stt_api_time_ms": metrics.get('stt_api_time', 0) * 1000,
+                "llm_time_ms": metrics.get('llm_time', 0) * 1000,
+                "llm_api_time_ms": metrics.get('llm_api_time', 0) * 1000,
+                "tts_time_ms": metrics.get('tts_time', 0) * 1000,
+                "tts_api_time_ms": metrics.get('tts_api_time', 0) * 1000,
+                "total_compute_time_ms": metrics.get('total_compute_time', 0) * 1000,
+                "network_time_ms": (
+                    metrics.get('stt_api_time', 0) + 
+                    metrics.get('llm_api_time', 0) + 
+                    metrics.get('tts_api_time', 0)
+                ) * 1000
+            }
+        }
+        
+        timing_metrics_collection.insert_one(timing_data)
+        print(f"✅ Timing metrics saved for turn {turn_number}")
+        return True
+        
+    except Exception as e:
+        print(f"❌ Error saving timing metrics: {e}")
+        return False
+
+
+def get_timing_metrics(
+    call_sid: Optional[str] = None,
+    session_id: Optional[str] = None,
+    limit: int = 100
+) -> List[Dict[str, Any]]:
+    """
+    Retrieve timing metrics, optionally filtered by call or session.
+    
+    Args:
+        call_sid: Filter by Twilio call SID
+        session_id: Filter by MongoDB session ID
+        limit: Maximum number of records to return
+    
+    Returns:
+        List of timing metric records
+    """
+    if not MONGODB_AVAILABLE:
+        return []
+    
+    try:
+        query = {}
+        if call_sid:
+            query["call_sid"] = call_sid
+        if session_id:
+            query["session_id"] = session_id
+        
+        return list(
+            timing_metrics_collection
+            .find(query)
+            .sort("timestamp", DESCENDING)
+            .limit(limit)
+        )
+    except Exception as e:
+        print(f"❌ Error retrieving timing metrics: {e}")
+        return []
+
+
+def get_average_timing_metrics(days: int = 7) -> Dict[str, float]:
+    """
+    Get average timing metrics over a specified period.
+    
+    Args:
+        days: Number of days to look back
+    
+    Returns:
+        Dictionary with average values for each metric
+    """
+    if not MONGODB_AVAILABLE:
+        return {}
+    
+    try:
+        start_date = datetime.utcnow() - timedelta(days=days)
+        
+        pipeline = [
+            {"$match": {"timestamp": {"$gte": start_date}}},
+            {"$group": {
+                "_id": None,
+                "avg_download_time": {"$avg": "$metrics.download_time_ms"},
+                "avg_stt_time": {"$avg": "$metrics.stt_time_ms"},
+                "avg_stt_api_time": {"$avg": "$metrics.stt_api_time_ms"},
+                "avg_llm_time": {"$avg": "$metrics.llm_time_ms"},
+                "avg_llm_api_time": {"$avg": "$metrics.llm_api_time_ms"},
+                "avg_tts_time": {"$avg": "$metrics.tts_time_ms"},
+                "avg_tts_api_time": {"$avg": "$metrics.tts_api_time_ms"},
+                "avg_total_compute": {"$avg": "$metrics.total_compute_time_ms"},
+                "avg_network_time": {"$avg": "$metrics.network_time_ms"},
+                "total_turns": {"$sum": 1}
+            }}
+        ]
+        
+        result = list(timing_metrics_collection.aggregate(pipeline))
+        if result:
+            return result[0]
+        return {}
+        
+    except Exception as e:
+        print(f"❌ Error calculating average timing metrics: {e}")
+        return {}

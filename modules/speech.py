@@ -6,9 +6,25 @@ Supports both non-streaming (batch) and streaming modes.
 import os
 import base64
 import requests
+import time
 from typing import Optional, Generator, Dict, Any
 from pathlib import Path
 import config
+
+# Global timing metrics storage for current turn
+_timing_metrics = {
+    'stt_api_time': 0.0,
+    'tts_api_time': 0.0,
+}
+
+def get_speech_timing_metrics() -> Dict[str, float]:
+    """Get the current timing metrics for speech operations."""
+    return _timing_metrics.copy()
+
+def reset_speech_timing_metrics():
+    """Reset timing metrics for a new conversation turn."""
+    global _timing_metrics
+    _timing_metrics = {'stt_api_time': 0.0, 'tts_api_time': 0.0}
 
 
 class SarvamSTTClient:
@@ -85,6 +101,8 @@ class SarvamSTTClient:
             api_endpoint = f"{self.api_url}/speech-to-text"
             print(f"🎤 Calling Sarvam STT: {api_endpoint}")
             
+            # ⏱️ TIMING: STT API call
+            stt_api_start = time.perf_counter()
             response = requests.post(
                 api_endpoint,
                 headers=headers,
@@ -92,6 +110,9 @@ class SarvamSTTClient:
                 data=data,
                 timeout=30
             )
+            stt_api_time = time.perf_counter() - stt_api_start
+            _timing_metrics['stt_api_time'] = stt_api_time
+            print(f"⏱️ STT API call: {stt_api_time:.3f}s")
             
             if response.status_code != 200:
                 print(f"❌ Sarvam STT error: {response.status_code} - {response.text}")
@@ -255,12 +276,17 @@ class SarvamTTSClient:
             api_endpoint = f"{self.api_url}/text-to-speech"
             print(f"🔊 Calling Sarvam TTS API: {api_endpoint}")
             
+            # ⏱️ TIMING: TTS API call
+            tts_api_start = time.perf_counter()
             response = requests.post(
                 api_endpoint,
                 json=payload,
                 headers=headers,
                 timeout=20  # Increased for reliability (no Twilio fallback)
             )
+            tts_api_time = time.perf_counter() - tts_api_start
+            _timing_metrics['tts_api_time'] = tts_api_time
+            print(f"⏱️ TTS API call: {tts_api_time:.3f}s")
             
             if response.status_code != 200:
                 print(f"❌ Sarvam TTS error: {response.status_code} - {response.text}")
