@@ -50,34 +50,71 @@ class SarvamRealtimeSTT:
         self.ws = None
         self._start_time: Optional[float] = None
         
-    async def connect(self) -> bool:
-        """Establish connection to Sarvam STT."""
+    async def connect(self, max_retries: int = 3, retry_delay: float = 1.0) -> bool:
+        """Establish connection to Sarvam STT with retry logic."""
+        for attempt in range(1, max_retries + 1):
+            try:
+                if attempt > 1:
+                    print(f"🔄 STT connection retry {attempt}/{max_retries}...")
+                else:
+                    print(f"🎤 Connecting to Sarvam STT...")
+                    
+                self._start_time = time.perf_counter()
+                
+                self.client = AsyncSarvamAI(api_subscription_key=self.api_key)
+                
+                self._ws_context = self.client.speech_to_text_streaming.connect(
+                    language_code=self.language,
+                    model=self.model,
+                    sample_rate=self.sample_rate,
+                    high_vad_sensitivity=True,
+                    vad_signals=True,
+                    flush_signal=True
+                )
+                
+                # Add timeout for connection attempt
+                self.ws = await asyncio.wait_for(
+                    self._ws_context.__aenter__(),
+                    timeout=15.0  # 15 second timeout for connection
+                )
+                
+                connect_time = (time.perf_counter() - self._start_time) * 1000
+                print(f"✅ Sarvam STT connected in {connect_time:.0f}ms")
+                return True
+                
+            except (asyncio.TimeoutError, TimeoutError) as e:
+                print(f"⏰ STT connection timeout (attempt {attempt}/{max_retries})")
+                await self._cleanup_connection()
+                if attempt < max_retries:
+                    await asyncio.sleep(retry_delay)
+                    
+            except asyncio.CancelledError as e:
+                print(f"🚫 STT connection cancelled (attempt {attempt}/{max_retries})")
+                await self._cleanup_connection()
+                if attempt < max_retries:
+                    await asyncio.sleep(retry_delay)
+                    
+            except Exception as e:
+                print(f"❌ Failed to connect to Sarvam STT (attempt {attempt}/{max_retries}): {e}")
+                import traceback
+                traceback.print_exc()
+                await self._cleanup_connection()
+                if attempt < max_retries:
+                    await asyncio.sleep(retry_delay)
+        
+        print(f"❌ STT connection failed after {max_retries} attempts")
+        return False
+    
+    async def _cleanup_connection(self) -> None:
+        """Clean up failed connection attempt."""
         try:
-            print(f"🎤 Connecting to Sarvam STT...")
-            self._start_time = time.perf_counter()
-            
-            self.client = AsyncSarvamAI(api_subscription_key=self.api_key)
-            
-            self._ws_context = self.client.speech_to_text_streaming.connect(
-                language_code=self.language,
-                model=self.model,
-                sample_rate=self.sample_rate,
-                high_vad_sensitivity=True,
-                vad_signals=True,
-                flush_signal=True
-            )
-            
-            self.ws = await self._ws_context.__aenter__()
-            
-            connect_time = (time.perf_counter() - self._start_time) * 1000
-            print(f"✅ Sarvam STT connected in {connect_time:.0f}ms")
-            return True
-            
-        except Exception as e:
-            print(f"❌ Failed to connect to Sarvam STT: {e}")
-            import traceback
-            traceback.print_exc()
-            return False
+            if self._ws_context:
+                await self._ws_context.__aexit__(None, None, None)
+        except:
+            pass
+        self.ws = None
+        self._ws_context = None
+        self.client = None
     
     async def send_audio(self, audio_data: bytes, encoding: str = "audio/wav") -> None:
         """Send audio to STT."""
@@ -217,34 +254,72 @@ class SarvamRealtimeTTS:
         self._configured = False
         self._start_time: Optional[float] = None
         
-    async def connect(self) -> bool:
-        """Establish connection to Sarvam TTS."""
+    async def connect(self, max_retries: int = 3, retry_delay: float = 1.0) -> bool:
+        """Establish connection to Sarvam TTS with retry logic."""
+        for attempt in range(1, max_retries + 1):
+            try:
+                if attempt > 1:
+                    print(f"🔄 TTS connection retry {attempt}/{max_retries}...")
+                else:
+                    print(f"🔊 Connecting to Sarvam TTS...")
+                    
+                self._start_time = time.perf_counter()
+                
+                self.client = AsyncSarvamAI(api_subscription_key=self.api_key)
+                
+                self._ws_context = self.client.text_to_speech_streaming.connect(
+                    model=self.model,
+                    send_completion_event=True
+                )
+                
+                # Add timeout for connection attempt
+                self.ws = await asyncio.wait_for(
+                    self._ws_context.__aenter__(),
+                    timeout=15.0  # 15 second timeout for connection
+                )
+                
+                connect_time = (time.perf_counter() - self._start_time) * 1000
+                print(f"✅ Sarvam TTS connected in {connect_time:.0f}ms")
+                
+                # Send configuration
+                await self._send_config()
+                
+                return True
+                
+            except (asyncio.TimeoutError, TimeoutError) as e:
+                print(f"⏰ TTS connection timeout (attempt {attempt}/{max_retries})")
+                await self._cleanup_connection()
+                if attempt < max_retries:
+                    await asyncio.sleep(retry_delay)
+                    
+            except asyncio.CancelledError as e:
+                print(f"🚫 TTS connection cancelled (attempt {attempt}/{max_retries})")
+                await self._cleanup_connection()
+                if attempt < max_retries:
+                    await asyncio.sleep(retry_delay)
+                    
+            except Exception as e:
+                print(f"❌ Failed to connect to Sarvam TTS (attempt {attempt}/{max_retries}): {e}")
+                import traceback
+                traceback.print_exc()
+                await self._cleanup_connection()
+                if attempt < max_retries:
+                    await asyncio.sleep(retry_delay)
+        
+        print(f"❌ TTS connection failed after {max_retries} attempts")
+        return False
+    
+    async def _cleanup_connection(self) -> None:
+        """Clean up failed connection attempt."""
         try:
-            print(f"🔊 Connecting to Sarvam TTS...")
-            self._start_time = time.perf_counter()
-            
-            self.client = AsyncSarvamAI(api_subscription_key=self.api_key)
-            
-            self._ws_context = self.client.text_to_speech_streaming.connect(
-                model=self.model,
-                send_completion_event=True
-            )
-            
-            self.ws = await self._ws_context.__aenter__()
-            
-            connect_time = (time.perf_counter() - self._start_time) * 1000
-            print(f"✅ Sarvam TTS connected in {connect_time:.0f}ms")
-            
-            # Send configuration
-            await self._send_config()
-            
-            return True
-            
-        except Exception as e:
-            print(f"❌ Failed to connect to Sarvam TTS: {e}")
-            import traceback
-            traceback.print_exc()
-            return False
+            if self._ws_context:
+                await self._ws_context.__aexit__(None, None, None)
+        except:
+            pass
+        self.ws = None
+        self._ws_context = None
+        self.client = None
+        self._configured = False
     
     async def _send_config(self) -> None:
         """Send TTS configuration."""

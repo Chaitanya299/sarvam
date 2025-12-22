@@ -57,6 +57,9 @@ LLM_TOP_P = float(os.getenv('LLM_TOP_P', '0.95'))
 EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'sentence-transformers/all-MiniLM-L6-v2')
 EMBEDDING_DIMENSION = int(os.getenv('EMBEDDING_DIMENSION', '384'))
 
+# Google Sheets Integration
+GOOGLE_SHEETS_WEBHOOK_URL = os.getenv('GOOGLE_SHEETS_WEBHOOK_URL', '')
+
 # Flask Configuration
 FLASK_APP = os.getenv('FLASK_APP', 'app.py')
 FLASK_ENV = os.getenv('FLASK_ENV', 'development')

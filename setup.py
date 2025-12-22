@@ -199,7 +199,7 @@ def main():
         print("🎉 Setup complete! You're ready to run the application.")
         print()
         print("Next steps:")
-        print("1. Start ngrok: ngrok http 5000")
+        print("1. Start ngrok: ngrok http 7000")
         print("2. Update NGROK_URL in .env with your ngrok URL")
         print("3. Run the app: uv run python app.py")
         print("4. Configure Twilio webhooks in Twilio console")

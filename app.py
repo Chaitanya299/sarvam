@@ -1028,4 +1028,4 @@ if __name__ == "__main__":
     print("Using: Sarvam AI STT for accurate multilingual transcription")
     print("Languages: Hindi, Tamil, Telugu, English (auto-detect)")
     print("=" * 60)
-    uvicorn.run(app, host="0.0.0.0", port=5000)
+    uvicorn.run(app, host="0.0.0.0", port=7000)

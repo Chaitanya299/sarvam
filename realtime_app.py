@@ -17,10 +17,10 @@ import json
 import base64
 import time
 import uuid
-
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 # Import configuration
 import config
-
 # Import modules
 from modules.sarvam_realtime import SarvamRealtimeSTT, SarvamRealtimeTTS
 from modules.audio_utils import (
@@ -103,6 +103,101 @@ app.add_middleware(
 streaming_sessions: Dict[str, Dict[str, Any]] = {}
 
 
+scheduled_calls = {}
+def to_utc(dt_str: str, timezone: str) -> datetime:
+    if timezone not in ["Asia/Kolkata", "America/New_York"]:
+        raise ValueError("Only IST and EST are supported")
+
+    local_tz = ZoneInfo(timezone)
+    local_dt = datetime.fromisoformat(dt_str)
+    local_dt = local_dt.replace(tzinfo=local_tz)
+
+    return local_dt.astimezone(ZoneInfo("UTC"))   
+
+@app.post("/schedule_call")
+async def schedule_call(payload: dict):
+    """
+    Schedule a one-time outbound call
+    """
+    phone_number = payload.get("phone_number")
+    scheduled_at = payload.get("scheduled_at")
+    timezone = payload.get("timezone")
+
+    if not all([phone_number, scheduled_at, timezone]):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "phone_number, scheduled_at, timezone required"}
+        )
+
+    try:
+        scheduled_utc = to_utc(scheduled_at, timezone)
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+
+    schedule_id = str(uuid.uuid4())
+
+    scheduled_calls[schedule_id] = {
+        "id": schedule_id,
+        "phone_number": phone_number,
+        "scheduled_at": scheduled_utc,
+        "status": "scheduled",
+        "retry_count": 0,
+        "max_retries": 3,
+        "next_retry_at": None
+    }
+
+    return {
+        "schedule_id": schedule_id,
+        "scheduled_utc": scheduled_utc.isoformat(),
+        "status": "scheduled"
+    }
+
+@app.post("/execute_scheduled_calls")
+async def execute_scheduled_calls():
+    now = datetime.utcnow().replace(tzinfo=ZoneInfo("UTC"))
+
+    for schedule_id, call in list(scheduled_calls.items()):
+        if call["status"] in ["completed", "failed"]:
+            continue
+
+        due = False
+
+        if call["status"] == "scheduled" and call["scheduled_at"] <= now:
+            due = True
+
+        if call["status"] == "retrying" and call["next_retry_at"] <= now:
+            due = True
+
+        if not due:
+            continue
+
+        try:
+            # trigger the same realtime pipeline
+            from twilio.rest import Client
+            client = Client(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN)
+
+            twilio_call = client.calls.create(
+                to=call["phone_number"],
+                from_=config.TWILIO_PHONE_NUMBER,
+                url=f"https://{config.NGROK_URL}/outbound_voice",
+                status_callback=f"https://{config.NGROK_URL}/call_status",
+                status_callback_event=["completed", "no-answer", "busy"]
+            )
+
+            call["status"] = "in-progress"
+            call["call_sid"] = twilio_call.sid
+
+        except Exception as e:
+            call["retry_count"] += 1
+
+            if call["retry_count"] >= call["max_retries"]:
+                call["status"] = "failed"
+            else:
+                call["status"] = "retrying"
+                call["next_retry_at"] = now + timedelta(minutes=5)
+
+    return {"status": "ok"}
+
 @app.get('/')
 async def index():
     """Health check."""
@@ -129,7 +224,7 @@ async def handle_voice(request: Request):
     form_data = await request.form()
     call_sid = form_data.get('CallSid', '')
     caller = form_data.get('From', '')
-    
+    print("🔥 /make_call HIT 🔥")
     print(f"\n{'='*60}")
     print(f"📞 NEW CALL: {caller}")
     print(f"📞 CallSid: {call_sid}")
@@ -171,7 +266,7 @@ async def media_stream_websocket(websocket: WebSocket):
     session = {
         "id": session_id,
         "audio_buffer": AudioBuffer(target_duration_ms=100),
-        "silence_detector": SilenceDetector(threshold=400, silence_duration_ms=1200),
+        "silence_detector": SilenceDetector(threshold=500, silence_duration_ms=700),
         "accumulated_audio": b"",
         "language": "en-IN",
         "conversation": [],
@@ -243,7 +338,7 @@ async def media_stream_websocket(websocket: WebSocket):
                         
                         # Check for end of speech
                         if session["silence_detector"].process(pcm_chunk):
-                            if len(session["accumulated_audio"]) > 8000:  # Min ~250ms of speech
+                            if len(session["accumulated_audio"]) > 1600:  # Min audio
                                 # User stopped speaking - process
                                 session["turn_count"] += 1
                                 print(f"\n🎤 Speech ended (turn {session['turn_count']}), processing...")
@@ -342,29 +437,7 @@ async def process_speech(
             'en-IN': 'English', 'hi-IN': 'Hindi',
             'ta-IN': 'Tamil', 'te-IN': 'Telugu'
         }
-        
-        # Detect if user is speaking Tamil/Hindi in romanized form
-        # Common Tamil romanized words
-        tamil_romanized = ['enakku', 'vandittu', 'appointment', 'book', 'panna', 'venum', 
-                          'naan', 'enna', 'epdi', 'sollunga', 'doctor', 'aapu', 'irukku']
-        hindi_romanized = ['mujhe', 'chahiye', 'karna', 'hai', 'aap', 'kya', 'mera', 'naam']
-        
-        transcript_lower = transcript.lower()
-        tamil_matches = sum(1 for word in tamil_romanized if word in transcript_lower)
-        hindi_matches = sum(1 for word in hindi_romanized if word in transcript_lower)
-        
-        # If romanized Tamil/Hindi detected, update language
-        if tamil_matches >= 2:
-            session["language"] = "ta-IN"
-            print(f"🔍 Detected romanized Tamil ({tamil_matches} matches)")
-        elif hindi_matches >= 2:
-            session["language"] = "hi-IN"
-            print(f"🔍 Detected romanized Hindi ({hindi_matches} matches)")
-        
         lang_name = lang_names.get(session["language"], "English")
-        
-        # Debug: Show conversation history length
-        print(f"📜 Conversation history: {len(session['conversation'])} messages")
         
         response = get_chatbot_response(
             query=transcript,
@@ -557,11 +630,26 @@ async def make_call(request: Request):
 
 @app.post('/call_status')
 async def call_status(request: Request):
-    """Handle call status callbacks."""
-    form_data = await request.form()
-    status = form_data.get('CallStatus', '')
-    call_sid = form_data.get('CallSid', '')
-    print(f"📊 Call {call_sid}: {status}")
+    form = await request.form()
+    call_sid = form.get("CallSid")
+    status = form.get("CallStatus")
+
+    for call in scheduled_calls.values():
+        if call.get("call_sid") == call_sid:
+            if status in ["no-answer", "busy"]:
+                call["retry_count"] += 1
+                if call["retry_count"] < call["max_retries"]:
+                    call["status"] = "retrying"
+                    call["next_retry_at"] = (
+                        datetime.utcnow().replace(tzinfo=ZoneInfo("UTC"))
+                        + timedelta(minutes=5)
+                    )
+                else:
+                    call["status"] = "failed"
+
+            elif status == "completed":
+                call["status"] = "completed"
+
     return {"status": "ok"}
 
 

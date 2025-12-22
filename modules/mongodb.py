@@ -7,33 +7,89 @@ from pymongo import MongoClient, ASCENDING, DESCENDING
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 from bson.objectid import ObjectId
+import time
 import config
 
-# Initialize MongoDB client and database
-try:
-    client = MongoClient(
-        config.MONGODB_URI,
-        serverSelectionTimeoutMS=5000,
-        connectTimeoutMS=5000
-    )
-    # Test connection
-    client.admin.command('ping')
-    db = client[config.MONGODB_DB_NAME]
-    MONGODB_AVAILABLE = True
-except Exception as e:
-    print(f"⚠️ MongoDB connection failed: {e}")
+# Initialize MongoDB client and database with retry logic
+MONGODB_AVAILABLE = False
+client = None
+db = None
+
+def connect_mongodb(max_retries: int = 3, retry_delay: float = 2.0) -> bool:
+    """
+    Connect to MongoDB with retry logic.
+    Returns True if connected successfully.
+    """
+    global client, db, MONGODB_AVAILABLE
+    
+    if not config.MONGODB_URI:
+        print("⚠️ MONGODB_URI not configured")
+        return False
+    
+    for attempt in range(1, max_retries + 1):
+        try:
+            if attempt > 1:
+                print(f"🔄 MongoDB connection retry {attempt}/{max_retries}...")
+            else:
+                print("🔌 Connecting to MongoDB...")
+            
+            client = MongoClient(
+                config.MONGODB_URI,
+                serverSelectionTimeoutMS=15000,  # Increased timeout
+                connectTimeoutMS=15000,
+                socketTimeoutMS=20000,
+                retryWrites=True,
+                w='majority'
+            )
+            
+            # Test connection
+            client.admin.command('ping')
+            db = client[config.MONGODB_DB_NAME]
+            MONGODB_AVAILABLE = True
+            print(f"✅ MongoDB connected successfully to database: {config.MONGODB_DB_NAME}")
+            return True
+            
+        except Exception as e:
+            print(f"⚠️ MongoDB connection attempt {attempt} failed: {e}")
+            if attempt < max_retries:
+                time.sleep(retry_delay)
+    
+    print("⚠️ MongoDB connection failed after all retries")
     print("⚠️ App will continue without MongoDB (using Google Sheets only)")
     client = None
     db = None
     MONGODB_AVAILABLE = False
+    return False
 
-# Collection Definitions
+# Try initial connection
+connect_mongodb()
+
+# Collection Definitions (will be None if not connected)
 users_collection = db.users if MONGODB_AVAILABLE else None
 sessions_collection = db.sessions if MONGODB_AVAILABLE else None
 transcripts_collection = db.transcripts if MONGODB_AVAILABLE else None
 therapy_progress_collection = db.therapy_progress if MONGODB_AVAILABLE else None
 appointments_collection = db.appointments if MONGODB_AVAILABLE else None
 chat_history_collection = db.chat_history if MONGODB_AVAILABLE else None
+
+
+def reconnect_mongodb() -> bool:
+    """
+    Attempt to reconnect to MongoDB and reinitialize collections.
+    Useful for recovering from connection loss.
+    """
+    global users_collection, sessions_collection, transcripts_collection
+    global therapy_progress_collection, appointments_collection, chat_history_collection
+    
+    if connect_mongodb():
+        users_collection = db.users
+        sessions_collection = db.sessions
+        transcripts_collection = db.transcripts
+        therapy_progress_collection = db.therapy_progress
+        appointments_collection = db.appointments
+        chat_history_collection = db.chat_history
+        return True
+    return False
 
 
 def init_mongodb():
