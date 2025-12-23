@@ -89,6 +89,22 @@ app.mount("/static", StaticFiles(directory="static", html=False), name="static")
 active_calls: Dict[str, Dict[str, Any]] = {}
 
 
+TECHNICAL_ERROR_MSG = {
+    "en-IN": "Sorry, technical error. Please call back.",
+    "ta-IN": "மன்னிக்கவும், தொழில்நுட்ப சிக்கல் ஏற்பட்டது. தயவுசெய்து மீண்டும் அழைக்கவும்.",
+}
+
+NO_SPEECH_MSG = {
+    "en-IN": "I didn't catch that. Please speak again.",
+    "ta-IN": "நான் சரியாக கேட்க முடியவில்லை. தயவுசெய்து மீண்டும் பேசுங்கள்.",
+}
+
+HEARING_ERROR_MSG = {
+    "en-IN": "Sorry, I had trouble hearing you. Please try again.",
+    "ta-IN": "மன்னிக்கவும், உங்கள் குரலை சரியாக கேட்க முடியவில்லை. தயவுசெய்து மீண்டும் முயற்சிக்கவும்.",
+}
+
+
 def detect_language_from_keywords(text: str) -> Optional[str]:
     """
     Detect language preference from user's spoken keywords.
@@ -440,7 +456,9 @@ async def outbound_voice(request: Request):
         traceback.print_exc()
         error_response = VoiceResponse()
         # Try Sarvam TTS for error message
-        error_audio = generate_tts_audio("Sorry, technical error. Please call back.", "en-IN")
+        lang = "en-IN"
+        msg = TECHNICAL_ERROR_MSG.get(lang, TECHNICAL_ERROR_MSG["en-IN"])
+        error_audio = generate_tts_audio(msg, lang)
         if error_audio:
             error_response.play(error_audio)
         else:
@@ -470,7 +488,9 @@ async def process_recording(request: Request):
         print(f"🎙️ Recording URL: {recording_url}")
         
         if not recording_url:
-            retry_audio = generate_tts_audio("I didn't catch that. Please speak again.", "en-IN")
+            lang = "en-IN"
+            msg = NO_SPEECH_MSG.get(lang, NO_SPEECH_MSG["en-IN"])
+            retry_audio = generate_tts_audio(msg, lang)
             if retry_audio:
                 response.play(retry_audio)
             response.record(
@@ -502,7 +522,9 @@ async def process_recording(request: Request):
         
         if not audio_data:
             print(f"❌ Failed to download recording after 5 attempts")
-            retry_audio = generate_tts_audio("Sorry, I had trouble hearing you. Please try again.", "en-IN")
+            lang = "en-IN"
+            msg = HEARING_ERROR_MSG.get(lang, HEARING_ERROR_MSG["en-IN"])
+            retry_audio = generate_tts_audio(msg, lang)
             if retry_audio:
                 response.play(retry_audio)
             response.record(

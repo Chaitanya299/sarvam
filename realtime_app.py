@@ -38,34 +38,18 @@ import re
 def detect_response_language(text: str) -> str:
     """
     Detect language from text content for correct TTS voice.
-    Uses character ranges to identify Indian scripts.
+    Uses character ranges to distinguish Tamil vs English.
     """
     if not text:
         return "en-IN"
     
-    # Count characters in different scripts
+    # Count Tamil script characters
     tamil_chars = len(re.findall(r'[\u0B80-\u0BFF]', text))
-    hindi_chars = len(re.findall(r'[\u0900-\u097F]', text))
-    telugu_chars = len(re.findall(r'[\u0C00-\u0C7F]', text))
-    kannada_chars = len(re.findall(r'[\u0C80-\u0CFF]', text))
-    malayalam_chars = len(re.findall(r'[\u0D00-\u0D7F]', text))
-    
-    # Find which script has most characters
-    script_counts = {
-        'ta-IN': tamil_chars,
-        'hi-IN': hindi_chars,
-        'te-IN': telugu_chars,
-        'kn-IN': kannada_chars,
-        'ml-IN': malayalam_chars
-    }
-    
-    max_script = max(script_counts, key=script_counts.get)
-    max_count = script_counts[max_script]
-    
-    # If significant Indian script content (>5 chars), use that language
-    if max_count > 5:
-        return max_script
-    
+
+    # If there is significant Tamil content, use Tamil, otherwise default to English
+    if tamil_chars > 5:
+        return "ta-IN"
+
     return "en-IN"
 
 
@@ -114,6 +98,27 @@ def is_interrupt_intent(text: str) -> bool:
     text = text.lower()
     return any(k in text for k in INTERRUPT_KEYWORDS)
 
+END_CALL_KEYWORDS = {
+    "that's all",
+    "that is all",
+    "nothing else",
+    "no that's all",
+    "no that is all",
+    "no more",
+    "that will be all",
+    "thank you bye",
+    "thank you, bye",
+    "thank you so much",
+    "ok bye",
+    "okay bye",
+    "goodbye",
+    "bye",
+}
+
+def is_end_call_intent(text: str) -> bool:
+    text = text.lower()
+    return any(k in text for k in END_CALL_KEYWORDS)
+
 PRESENCE_KEYWORDS = {
     "hello",
     "are you there",
@@ -125,8 +130,18 @@ PRESENCE_KEYWORDS = {
 }
 
 def is_presence_only(text: str) -> bool:
+    """
+    Presence-only means the user ONLY said a greeting or acknowledgement.
+    Must be an exact match, not a substring.
+    """
     text = text.lower().strip()
-    return any(p == text or p in text for p in PRESENCE_KEYWORDS)
+    return text in PRESENCE_KEYWORDS
+
+
+RECONCILE_PROMPT = {
+    "en-IN": "Sorry, could you repeat that?",
+    "ta-IN": "மன்னிக்கவும், தயவுசெய்து மீண்டும் சொல்ல முடியுமா?",
+}
 
 scheduled_calls = {}
 def to_utc(dt_str: str, timezone: str) -> datetime:
@@ -402,7 +417,11 @@ async def media_stream_websocket(websocket: WebSocket):
 
 async def send_greeting(websocket: WebSocket, stream_sid: str, session: dict):
     """Send initial greeting using Sarvam TTS."""
-    greeting = "Hello! Welcome to RK Hospital. How can I help you today? You can speak in English, Hindi, Tamil, or Telugu."
+    greeting = (
+        "Hello, you have reached R K Hospital. "
+        "I can help you with doctor appointments and hospital information. "
+        "I can understand languages like English, Tamil. How can I help you today?"
+    )
     
     await send_tts_response(websocket, stream_sid, greeting, session, "en-IN")
 
@@ -451,15 +470,25 @@ async def process_speech(
         print(f"🎤 STT ({stt_time:.2f}s): '{transcript}'")
         
         # ---------- RECONCILE: silence / filler ----------
-        if not transcript.strip() or is_presence_only(transcript):
+        clean_text = transcript.strip()
+        word_count = len(clean_text.split())
+
+        if not clean_text:
+            reason = "empty"
+        elif is_presence_only(clean_text) and word_count <= 1:
+            reason = "presence"
+        else:
+            reason = None
+
+        if reason:
             session["no_intent_retries"] += 1
 
             if session["no_intent_retries"] >= 2:
-                print("🟡 Maximum retries reached, waiting for user")
+                print("🟡 Reconcile max retries reached, waiting")
                 await send_tts_response(
                     websocket,
                     stream_sid,
-                    "I'll wait for you. Please let me know when you're ready.",
+                    "I'll wait. Please tell me how I can help.",
                     session,
                     session["language"]
                 )
@@ -467,17 +496,22 @@ async def process_speech(
                 session["is_processing"] = False
                 return
 
-            print("🟡 No meaningful user intent detected, re-prompting")
+            print(f"🟡 Reconcile triggered ({reason}), retry={session['no_intent_retries']}")
+            lang_code = session.get("language", "en-IN")
+            prompt_text = RECONCILE_PROMPT.get(lang_code, RECONCILE_PROMPT["en-IN"])
             await send_tts_response(
                 websocket,
                 stream_sid,
-                "Sorry, could you repeat that?",
+                prompt_text,
                 session,
-                session["language"]
+                lang_code
             )
 
             session["is_processing"] = False
             return
+
+        # Valid intent detected
+        session["no_intent_retries"] = 0
 
         # 🔴 SEMANTIC BARGE-IN
         if is_interrupt_intent(transcript):
@@ -497,16 +531,16 @@ async def process_speech(
             session["is_processing"] = False
             return
         
-        # Reset retry counter since we have valid intent
-        session["no_intent_retries"] = 0
-        
+        # Detect if user is indicating they are done and call should end
+        end_call_after_response = is_end_call_intent(transcript)
+
         # ⏱️ LLM
         timing["llm_start"] = time.perf_counter()
         
-        # Get language name for LLM
+        # Get language name for LLM (only English/Tamil supported here)
         lang_names = {
-            'en-IN': 'English', 'hi-IN': 'Hindi',
-            'ta-IN': 'Tamil', 'te-IN': 'Telugu'
+            'en-IN': 'English',
+            'ta-IN': 'Tamil',
         }
         lang_name = lang_names.get(session["language"], "English")
         
@@ -540,6 +574,21 @@ async def process_speech(
             session, 
             tts_language
         )
+
+        # If user indicated the call should end, hang up cleanly after farewell
+        if end_call_after_response and session.get("call_sid"):
+            try:
+                from twilio.rest import Client
+                client = Client(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN)
+                client.calls(session["call_sid"]).update(status="completed")
+                print(f"📞 Call ended by agent after farewell for call_sid={session['call_sid']}")
+            except Exception as e:
+                print(f"❌ Error ending call via Twilio: {e}")
+
+            try:
+                await websocket.close()
+            except Exception:
+                pass
         
         tts_time = time.perf_counter() - timing["tts_start"]
         
@@ -580,14 +629,7 @@ async def send_tts_response(
 
     speakers = {
         "en-IN": "anushka",
-        "hi-IN": "manisha",
         "ta-IN": "anushka",
-        "te-IN": "anushka",
-        "kn-IN": "anushka",
-        "ml-IN": "anushka",
-        "mr-IN": "anushka",
-        "gu-IN": "anushka",
-        "bn-IN": "anushka",
     }
 
     speaker = speakers.get(language, "anushka")

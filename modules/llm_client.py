@@ -101,11 +101,39 @@ class LLMClient:
         # Add conversation history (limited by MAX_CONVERSATION_HISTORY)
         max_history = config.MAX_CONVERSATION_HISTORY
         recent_history = conversation_history[-max_history:] if len(conversation_history) > max_history else conversation_history
+
+        # Sarvam requires turns to alternate user/assistant, starting with user.
+        # Normalize history to enforce this constraint.
+        normalized_history: List[Dict[str, str]] = []
         
-        for msg in recent_history:
+        # 1) Filter out empty-content messages
+        filtered = [
+            {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+            for msg in recent_history
+            if msg.get("content")
+        ]
+
+        if filtered:
+            # 2) Drop any leading assistant messages so we always start with a user
+            while filtered and filtered[0]["role"] != "user":
+                filtered.pop(0)
+
+            # 3) Merge consecutive messages with the same role to enforce strict alternation
+            for msg in filtered:
+                if not normalized_history:
+                    normalized_history.append(msg)
+                else:
+                    last = normalized_history[-1]
+                    if last["role"] == msg["role"]:
+                        # Same role as previous - merge content
+                        last["content"] = (last["content"] + "\n" + msg["content"]).strip()
+                    else:
+                        normalized_history.append(msg)
+
+        for msg in normalized_history:
             messages.append({
-                "role": msg.get("role", "user"),
-                "content": msg.get("content", "")
+                "role": msg["role"],
+                "content": msg["content"]
             })
         
         # Add current user message
@@ -421,12 +449,20 @@ def get_chatbot_response(
         
         # Detect crisis situations
         if llm_client.detect_crisis(query):
-            return (
-                "I hear that you're going through a really difficult time. "
-                "Please reach out to a crisis helpline immediately: "
-                "988 (US Suicide & Crisis Lifeline) or your local emergency services. "
-                "You don't have to face this alone."
-            )
+            crisis_messages = {
+                "en-IN": (
+                    "I hear that you're going through a really difficult time. "
+                    "Please reach out to a crisis helpline immediately: "
+                    "988 (US Suicide & Crisis Lifeline) or your local emergency services. "
+                    "You don't have to face this alone."
+                ),
+                "ta-IN": (
+                    "நீங்கள் மிகவும் கடினமான நிலையிலிருக்கிறீர்கள் என்பதை நான் புரிந்துகொள்கிறேன். "
+                    "தயவுசெய்து உடனடியாக அவசர உதவி எண் அல்லது அருகிலிருக்கும் அவசர சேவையைத் தொடர்பு கொள்ளுங்கள். "
+                    "இந்த நிலையை நீங்கள் ஒருவராக எதிர்கொள்ள வேண்டிய அவசியமில்லை."
+                ),
+            }
+            return crisis_messages.get(user_language, crisis_messages["en-IN"])
         
         # Get current date for the system prompt
         from datetime import datetime
@@ -508,7 +544,10 @@ def get_chatbot_response_with_rag(
             context_docs=retrieved_docs
         )
         
-        return response or "I'm sorry, I'm having trouble responding right now. Please try again."
+        return response or (
+            "I'm sorry, I'm having trouble responding right now. Please try again. "
+            "மன்னிக்கவும், இப்போது பதிலளிப்பதில் சிக்கல் ஏற்படுகிறது. தயவுசெய்து கொஞ்ச நேரம் கழித்து மீண்டும் முயற்சிக்கவும்."
+        )
         
     except Exception as e:
         print(f"Error in get_chatbot_response_with_rag: {e}")
