@@ -69,18 +69,18 @@ python trigger_call.py +919876543210
 
 ### Browser
 ```
-http://localhost:5000/make_call?phone_number=+919944559392
+http://localhost:8000/make_call?phone_number=+919944559392
 ```
 
 ### PowerShell
 ```powershell
-curl -X POST "http://localhost:5000/make_call?phone_number=%2B919944559392"
+curl -X POST "http://localhost:8000/make_call?phone_number=%2B919944559392"
 ```
 
 ### Python
 ```python
 import requests
-response = requests.post("http://localhost:5000/make_call?phone_number=+919944559392")
+response = requests.post("http://localhost:8000/make_call?phone_number=+919944559392")
 print(response.json())
 ```
 
@@ -120,12 +120,12 @@ print(response.json())
 ## ⚠️ Troubleshooting
 
 ### "Connection Error"
-**Problem:** Can't connect to localhost:5000
+**Problem:** Can't connect to localhost:8000
 
 **Solution:**
 ```bash
 # Check if FastAPI is running
-curl http://localhost:5000
+curl http://localhost:8000
 
 # If not, start it:
 cd "D:\Projects\Spinabot\AI Voice Call Agent"

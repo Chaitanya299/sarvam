@@ -129,26 +129,6 @@ def resample(audio_data: bytes, from_rate: int, to_rate: int, sample_width: int 
         return audio_data
 
 
-def twilio_to_sarvam(mulaw_8k: bytes) -> bytes:
-    """
-    Convert Twilio audio format to Sarvam format.
-    Twilio: mu-law 8kHz → Sarvam: PCM 16-bit 16kHz
-    
-    Args:
-        mulaw_8k: mu-law encoded audio at 8kHz from Twilio
-    
-    Returns:
-        PCM 16-bit audio at 16kHz for Sarvam STT
-    """
-    # Step 1: mu-law to PCM 16-bit (still at 8kHz)
-    pcm_8k = mulaw_to_pcm(mulaw_8k)
-    
-    # Step 2: Resample from 8kHz to 16kHz
-    pcm_16k = resample(pcm_8k, TWILIO_SAMPLE_RATE, SARVAM_SAMPLE_RATE, sample_width=2)
-    
-    return pcm_16k
-
-
 def sarvam_to_twilio(pcm_data: bytes, input_rate: int = 8000) -> bytes:
     """
     Convert Sarvam TTS output to Twilio format.
@@ -296,6 +276,7 @@ class AudioBuffer:
         self.target_duration_ms = target_duration_ms
         self.sample_rate = TWILIO_SAMPLE_RATE
         self.sample_width = TWILIO_SAMPLE_WIDTH
+        self.target_sample_rate = SARVAM_SAMPLE_RATE
         
     def add_chunk(self, mulaw_chunk: bytes) -> Optional[bytes]:
         """
@@ -316,8 +297,13 @@ class AudioBuffer:
         duration_ms = (samples / self.sample_rate) * 1000
         
         if duration_ms >= self.target_duration_ms:
-            # Convert and return
-            pcm_data = twilio_to_sarvam(self.buffer)
+            # Convert mu-law to PCM and resample
+            pcm_data = mulaw_to_pcm(self.buffer)
+            if self.sample_rate != self.target_sample_rate:
+                pcm_data = resample(pcm_data, 
+                                 from_rate=self.sample_rate, 
+                                 to_rate=self.target_sample_rate,
+                                 sample_width=2)  # 16-bit
             self.buffer = b""
             return pcm_data
         
@@ -331,7 +317,12 @@ class AudioBuffer:
             Converted PCM data if buffer has content, else None
         """
         if self.buffer:
-            pcm_data = twilio_to_sarvam(self.buffer)
+            pcm_data = mulaw_to_pcm(self.buffer)
+            if self.sample_rate != self.target_sample_rate:
+                pcm_data = resample(pcm_data,
+                                 from_rate=self.sample_rate,
+                                 to_rate=self.target_sample_rate,
+                                 sample_width=2)  # 16-bit
             self.buffer = b""
             return pcm_data
         return None

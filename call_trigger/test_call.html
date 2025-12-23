@@ -249,7 +249,7 @@
             try {
                 showStatus('loading', '⏳ Initiating call to ' + phoneNumber + '...');
 
-                const response = await fetch(`http://localhost:7000/make_call?phone_number=${encodeURIComponent(phoneNumber)}`, {
+                const response = await fetch(`http://localhost:8000/make_call?phone_number=${encodeURIComponent(phoneNumber)}`, {
                     method: 'POST'
                 });
 
@@ -274,7 +274,7 @@ Please check:
                 showStatus('error', `❌ Connection Error: ${error.message}
 
 Make sure:
-- FastAPI app is running on http://localhost:7000
+- FastAPI app is running on http://localhost:8000
 - ngrok tunnel is active`);
             } finally {
                 // Re-enable button

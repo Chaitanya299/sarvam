@@ -24,7 +24,6 @@ import config
 # Import modules
 from modules.sarvam_realtime import SarvamRealtimeSTT, SarvamRealtimeTTS
 from modules.audio_utils import (
-    twilio_to_sarvam, 
     mp3_to_mulaw,
     pcm_to_wav,
     AudioBuffer, 
@@ -102,6 +101,18 @@ app.add_middleware(
 # Active streaming sessions
 streaming_sessions: Dict[str, Dict[str, Any]] = {}
 
+INTERRUPT_KEYWORDS = {
+    "wait",
+    "stop",
+    "no",
+    "not that",
+    "not asking",
+    "hold on",
+}
+
+def is_interrupt_intent(text: str) -> bool:
+    text = text.lower()
+    return any(k in text for k in INTERRUPT_KEYWORDS)
 
 scheduled_calls = {}
 def to_utc(dt_str: str, timezone: str) -> datetime:
@@ -215,39 +226,35 @@ async def health():
 
 
 @app.post('/voice')
-@app.post('/outbound_voice')
-async def handle_voice(request: Request):
-    """
-    Handle incoming/outbound call - Start Media Stream.
-    Returns TwiML to connect caller to our WebSocket.
-    """
-    form_data = await request.form()
-    call_sid = form_data.get('CallSid', '')
-    caller = form_data.get('From', '')
-    print("🔥 /make_call HIT 🔥")
-    print(f"\n{'='*60}")
-    print(f"📞 NEW CALL: {caller}")
-    print(f"📞 CallSid: {call_sid}")
-    print(f"{'='*60}\n")
-    
+@app.post("/outbound_voice")
+async def handle_outbound_voice(request: Request):
+    try:
+        form = await request.form()
+    except Exception:
+        return Response(status_code=200, content="<Response></Response>", media_type="application/xml")
+
+    call_sid = form.get("CallSid", "")
+    caller = form.get("From", "")
+
+    print("📞 OUTBOUND VOICE HIT", call_sid, caller)
+
     response = VoiceResponse()
-    
-    # Connect directly to Media Stream WebSocket
-    # Our TTS will handle the greeting
+    response.say("Please wait while we connect you.")
     connect = Connect()
     stream = Stream(
-        url=f"wss://{config.NGROK_URL}/media-stream",
-        track="inbound_track"  # Receive caller's audio
+        url=f"wss://{config.NGROK_URL}/media-stream"
     )
-    # Add custom parameters
     stream.parameter(name="CallSid", value=call_sid)
     stream.parameter(name="Caller", value=caller)
-    
+
     connect.append(stream)
     response.append(connect)
-    
-    return Response(content=str(response), media_type="application/xml")
 
+    return Response(
+        content=str(response),
+        media_type="application/xml",
+        status_code=200
+    )
 
 @app.websocket('/media-stream')
 async def media_stream_websocket(websocket: WebSocket):
@@ -266,11 +273,12 @@ async def media_stream_websocket(websocket: WebSocket):
     session = {
         "id": session_id,
         "audio_buffer": AudioBuffer(target_duration_ms=100),
-        "silence_detector": SilenceDetector(threshold=500, silence_duration_ms=700),
+        "silence_detector": SilenceDetector(threshold=350, silence_duration_ms=1000),
         "accumulated_audio": b"",
         "language": "en-IN",
         "conversation": [],
         "is_processing": False,
+        "is_playing": False,  # Controls audio playback state to prevent race conditions
         "start_time": time.perf_counter(),
         "turn_count": 0
     }
@@ -294,37 +302,31 @@ async def media_stream_websocket(websocket: WebSocket):
                 print(f"✅ Media Stream connected")
                 
             elif event_type == 'start':
-                # Stream started - extract metadata
-                start_data = data.get('start', {})
-                stream_sid = start_data.get('streamSid', '')
-                call_sid = start_data.get('callSid', '')
-                
-                # Get custom parameters
-                custom_params = start_data.get('customParameters', {})
-                caller = custom_params.get('Caller', '')
-                
+                stream_sid = data["start"]["streamSid"]
+                call_sid = data["start"]["callSid"]
+
+                custom = data["start"].get("customParameters", {})
+                caller = custom.get("Caller", "")
+
                 session["call_sid"] = call_sid
                 session["stream_sid"] = stream_sid
                 session["caller"] = caller
-                
+
                 streaming_sessions[call_sid] = session
-                
-                print(f"🎙️ Stream started: {stream_sid}")
-                print(f"📞 Call: {call_sid}, Caller: {caller}")
-                
-                # Send initial greeting via TTS
+
                 asyncio.create_task(
                     send_greeting(websocket, stream_sid, session)
                 )
                 
             elif event_type == 'media':
-                # Received audio chunk from caller
-                if session["is_processing"]:
-                    continue  # Skip while generating response
-                
+                # Skip processing if TTS is currently playing
+                if session.get("is_playing"):
+                    continue
+
+                # Get media data
                 media_data = data.get('media', {})
                 payload = media_data.get('payload', '')
-                
+
                 if payload:
                     # Decode base64 mu-law audio
                     mulaw_audio = base64.b64decode(payload)
@@ -338,20 +340,28 @@ async def media_stream_websocket(websocket: WebSocket):
                         
                         # Check for end of speech
                         if session["silence_detector"].process(pcm_chunk):
-                            if len(session["accumulated_audio"]) > 1600:  # Min audio
-                                # User stopped speaking - process
-                                session["turn_count"] += 1
-                                print(f"\n🎤 Speech ended (turn {session['turn_count']}), processing...")
-                                timing["turn_start"] = time.perf_counter()
-                                
-                                asyncio.create_task(
-                                    process_speech(
-                                        websocket,
-                                        stream_sid,
-                                        session,
-                                        timing
-                                    )
+                            if len(session["accumulated_audio"]) < 3200:
+                                session["accumulated_audio"] = b""
+                                continue
+                            
+                            # Prevent overlapping STT processing
+                            if session["is_processing"]:
+                                session["accumulated_audio"] = b""
+                                continue
+                            
+                            # User stopped speaking - process
+                            session["turn_count"] += 1
+                            print(f"\n🎤 Speech ended (turn {session['turn_count']}), processing...")
+                            timing["turn_start"] = time.perf_counter()
+                            
+                            asyncio.create_task(
+                                process_speech(
+                                    websocket,
+                                    stream_sid,
+                                    session,
+                                    timing
                                 )
+                            )
                 
             elif event_type == 'stop':
                 print(f"🛑 Stream stopped")
@@ -428,6 +438,24 @@ async def process_speech(
         if not transcript.strip():
             session["is_processing"] = False
             return
+
+        # 🔴 SEMANTIC BARGE-IN
+        if is_interrupt_intent(transcript):
+            session["conversation"].append({
+                "role": "user",
+                "content": transcript
+            })
+
+            await send_tts_response(
+                websocket,
+                stream_sid,
+                "Okay, go ahead. What would you like to say instead?",
+                session,
+                session["language"]
+            )
+
+            session["is_processing"] = False
+            return
         
         # ⏱️ LLM
         timing["llm_start"] = time.perf_counter()
@@ -501,87 +529,71 @@ async def send_tts_response(
     language: str = "en-IN"
 ):
     """
-    Send TTS audio back to Twilio via Media Stream.
-    Uses Sarvam streaming TTS, converts MP3 to mulaw for Twilio.
+    TRUE STREAMING TTS
+    - No buffering
+    - No receive_all
+    - Immediate playback
     """
-    # Map language to speaker (Sarvam TTS voices)
+
     speakers = {
-        'en-IN': 'anushka',
-        'hi-IN': 'manisha',
-        'ta-IN': 'anushka',
-        'te-IN': 'anushka',
-        'kn-IN': 'anushka',
-        'ml-IN': 'anushka',
-        'mr-IN': 'anushka',
-        'gu-IN': 'anushka',
-        'bn-IN': 'anushka'
+        "en-IN": "anushka",
+        "hi-IN": "manisha",
+        "ta-IN": "anushka",
+        "te-IN": "anushka",
+        "kn-IN": "anushka",
+        "ml-IN": "anushka",
+        "mr-IN": "anushka",
+        "gu-IN": "anushka",
+        "bn-IN": "anushka",
     }
-    speaker = speakers.get(language, 'anushka')
-    
+
+    speaker = speakers.get(language, "anushka")
     print(f"🔊 TTS config: language={language}, speaker={speaker}")
-    
+
     tts = SarvamRealtimeTTS(language=language, speaker=speaker)
-    
+
+    session["is_playing"] = True
     first_chunk_time = None
-    chunks_sent = 0
-    
+
     try:
         if await tts.connect():
             await tts.send_text(text)
             await tts.flush()
-            
-            # Get all audio chunks (MP3 format from Sarvam)
-            audio_chunks = await tts.receive_all()
-            
-            if audio_chunks:
-                # Combine all MP3 chunks
-                combined_mp3 = b"".join(audio_chunks)
-                print(f"📦 Combined MP3 audio: {len(combined_mp3)} bytes")
-                
-                # Convert MP3 to mulaw for Twilio
-                mulaw_audio = mp3_to_mulaw(combined_mp3)
-                print(f"🔄 Converted to mulaw: {len(mulaw_audio)} bytes")
-                
-                if mulaw_audio:
+
+            async for mp3_chunk in tts.receive_stream():
+                # Check if we should stop TTS playback (for future interrupt support)
+                if not session.get("is_playing"):
+                    print("⏸️ TTS playback interrupted")
+                    break
+                    
+                mulaw_chunk = mp3_to_mulaw(mp3_chunk)
+
+                if not first_chunk_time:
                     first_chunk_time = time.perf_counter()
-                    
-                    # Send to Twilio in chunks (max ~32KB per message recommended)
-                    chunk_size = 16000  # ~2 seconds of audio at 8kHz
-                    for i in range(0, len(mulaw_audio), chunk_size):
-                        chunk = mulaw_audio[i:i + chunk_size]
-                        
-                        media_message = {
-                            "event": "media",
-                            "streamSid": stream_sid,
-                            "media": {
-                                "payload": audio_to_base64(chunk)
-                            }
-                        }
-                        
-                        await websocket.send_json(media_message)
-                        chunks_sent += 1
-                    
-                    print(f"✅ Sent {chunks_sent} audio chunks to Twilio")
-            
+                    latency = (first_chunk_time - session["start_time"]) * 1000
+                    print(f"⏱️ First TTS chunk latency: {latency:.0f}ms")
+
+                await websocket.send_json({
+                    "event": "media",
+                    "streamSid": stream_sid,
+                    "media": {
+                        "payload": audio_to_base64(mulaw_chunk)
+                    }
+                })
+
             await tts.disconnect()
-        
-        # Send mark to know when playback completes
-        mark_message = {
+
+        await websocket.send_json({
             "event": "mark",
             "streamSid": stream_sid,
-            "mark": {
-                "name": f"response_{int(time.time())}"
-            }
-        }
-        await websocket.send_json(mark_message)
-        
-        if first_chunk_time:
-            latency = (first_chunk_time - session.get("start_time", first_chunk_time)) * 1000
-            print(f"⏱️ First audio chunk latency: {latency:.0f}ms")
-    
+            "mark": {"name": f"tts_done_{int(time.time())}"}
+        })
+
     except Exception as e:
         print(f"❌ Error sending TTS: {e}")
 
+    finally:
+        session["is_playing"] = False
 
 @app.get('/make_call')
 @app.post('/make_call')
@@ -628,29 +640,44 @@ async def make_call(request: Request):
         )
 
 
-@app.post('/call_status')
+@app.post("/call_status")
 async def call_status(request: Request):
-    form = await request.form()
+    """
+    Twilio status callback.
+    MUST ALWAYS return 200 or 204.
+    NEVER raise.
+    """
+    try:
+        form = await request.form()
+    except Exception:
+        # Twilio doesn't care about body, only status code
+        return Response(status_code=204)
+
     call_sid = form.get("CallSid")
-    status = form.get("CallStatus")
+    call_status = form.get("CallStatus")
 
-    for call in scheduled_calls.values():
-        if call.get("call_sid") == call_sid:
-            if status in ["no-answer", "busy"]:
-                call["retry_count"] += 1
-                if call["retry_count"] < call["max_retries"]:
-                    call["status"] = "retrying"
-                    call["next_retry_at"] = (
-                        datetime.utcnow().replace(tzinfo=ZoneInfo("UTC"))
-                        + timedelta(minutes=5)
-                    )
-                else:
-                    call["status"] = "failed"
+    # Log for debugging (optional)
+    print("📡 Twilio status callback:", call_sid, call_status)
 
-            elif status == "completed":
-                call["status"] = "completed"
+    if call_sid and call_status:
+        for call in scheduled_calls.values():
+            if call.get("call_sid") == call_sid:
+                if call_status in ["no-answer", "busy"]:
+                    call["retry_count"] += 1
+                    if call["retry_count"] < call["max_retries"]:
+                        call["status"] = "retrying"
+                        call["next_retry_at"] = (
+                            datetime.utcnow().replace(tzinfo=ZoneInfo("UTC"))
+                            + timedelta(minutes=5)
+                        )
+                    else:
+                        call["status"] = "failed"
 
-    return {"status": "ok"}
+                elif call_status == "completed":
+                    call["status"] = "completed"
+
+    # 👇 THIS is the most important line
+    return Response(status_code=204)
 
 
 if __name__ == "__main__":
@@ -661,4 +688,4 @@ if __name__ == "__main__":
     print("Mode: Twilio Media Streams + Sarvam WebSocket APIs")
     print("Target: Sub-1-second latency")
     print("=" * 60)
-    uvicorn.run(app, host="0.0.0.0", port=7000)
+    uvicorn.run(app, host="0.0.0.0", port=8000)

@@ -8,7 +8,7 @@ import sys
 from typing import Optional
 
 
-def make_call(phone_number: str, api_url: str = "http://localhost:7000") -> bool:
+def make_call(phone_number: str, api_url: str = "http://localhost:8000") -> bool:
     """
     Trigger an outbound call to the specified phone number.
     
@@ -81,7 +81,7 @@ def make_call(phone_number: str, api_url: str = "http://localhost:7000") -> bool
         print("Could not connect to FastAPI server.")
         print()
         print("🔧 Make sure:")
-        print("   - FastAPI app is running on http://localhost:7000")
+        print("   - FastAPI app is running on http://localhost:8000")
         print("   - Run: python realtime_app.py")
         print()
         print("=" * 60)
