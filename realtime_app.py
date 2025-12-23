@@ -114,6 +114,20 @@ def is_interrupt_intent(text: str) -> bool:
     text = text.lower()
     return any(k in text for k in INTERRUPT_KEYWORDS)
 
+PRESENCE_KEYWORDS = {
+    "hello",
+    "are you there",
+    "can you hear me",
+    "hi",
+    "hey",
+    "yes",
+    "hmm",
+}
+
+def is_presence_only(text: str) -> bool:
+    text = text.lower().strip()
+    return any(p == text or p in text for p in PRESENCE_KEYWORDS)
+
 scheduled_calls = {}
 def to_utc(dt_str: str, timezone: str) -> datetime:
     if timezone not in ["Asia/Kolkata", "America/New_York"]:
@@ -280,7 +294,8 @@ async def media_stream_websocket(websocket: WebSocket):
         "is_processing": False,
         "is_playing": False,  # Controls audio playback state to prevent race conditions
         "start_time": time.perf_counter(),
-        "turn_count": 0
+        "turn_count": 0,
+        "no_intent_retries": 0  # Counter for consecutive no-intent responses
     }
     
     # Timing metrics
@@ -435,7 +450,32 @@ async def process_speech(
         stt_time = time.perf_counter() - timing["stt_start"]
         print(f"🎤 STT ({stt_time:.2f}s): '{transcript}'")
         
-        if not transcript.strip():
+        # ---------- RECONCILE: silence / filler ----------
+        if not transcript.strip() or is_presence_only(transcript):
+            session["no_intent_retries"] += 1
+
+            if session["no_intent_retries"] >= 2:
+                print("🟡 Maximum retries reached, waiting for user")
+                await send_tts_response(
+                    websocket,
+                    stream_sid,
+                    "I'll wait for you. Please let me know when you're ready.",
+                    session,
+                    session["language"]
+                )
+                session["no_intent_retries"] = 0
+                session["is_processing"] = False
+                return
+
+            print("🟡 No meaningful user intent detected, re-prompting")
+            await send_tts_response(
+                websocket,
+                stream_sid,
+                "Sorry, could you repeat that?",
+                session,
+                session["language"]
+            )
+
             session["is_processing"] = False
             return
 
@@ -456,6 +496,9 @@ async def process_speech(
 
             session["is_processing"] = False
             return
+        
+        # Reset retry counter since we have valid intent
+        session["no_intent_retries"] = 0
         
         # ⏱️ LLM
         timing["llm_start"] = time.perf_counter()
